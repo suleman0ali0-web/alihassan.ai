@@ -1,0 +1,1745 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nexus AI Studio - Private 2-Gmail Cloud Edition</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    },
+                    colors: {
+                        nexus: {
+                            bg: '#0b0e17',
+                            sidebar: '#111625',
+                            card: '#161d30',
+                            input: '#1e273d',
+                            border: '#28334f',
+                            accent: '#6366f1',
+                            accentHover: '#4f46e5',
+                        }
+                    }
+                }
+            }
+        };
+    </script>
+    <!-- Google Fonts: Inter & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <!-- Marked.js for Markdown -->
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <!-- Highlight.js for Code Syntax -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/lucide@latest/dist/umd/lucide.min.js';"></script>
+    <!-- Cloud Database & Auth SDK -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { initializeFirestore, setLogLevel, doc, setDoc, getDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        setLogLevel('error');
+
+        window.__nexusCloud = {
+            ready: false,
+            db: null,
+            auth: null,
+            appId: typeof __app_id !== 'undefined' ? __app_id : 'nexus-private-2gmail',
+            init: async function () {
+                try {
+                    if (typeof __firebase_config === 'undefined' || !__firebase_config) return false;
+                    const cfg = JSON.parse(__firebase_config);
+                    const app = initializeApp(cfg);
+                    this.auth = getAuth(app);
+                    this.db = initializeFirestore(app, {
+                        experimentalForceLongPolling: true,
+                        useFetchStreams: false
+                    });
+                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                        await signInWithCustomToken(this.auth, __initial_auth_token);
+                    } else {
+                        await signInAnonymously(this.auth);
+                    }
+                    this.ready = Boolean(this.auth.currentUser);
+                    return this.ready;
+                } catch (_) {
+                    this.ready = false;
+                    return false;
+                }
+            },
+            docRefForEmail: function (email) {
+                const safeId = String(email || '').toLowerCase().replace(/[^a-z0-9]/g, '_');
+                return doc(this.db, 'artifacts', this.appId, 'public', 'data', 'nexus_gmail_sync_' + safeId);
+            },
+            saveEmailChats: async function (email, chatsArr) {
+                if (!this.ready || !this.db || !email) return false;
+                try {
+                    const ref = this.docRefForEmail(email);
+                    const savePromise = setDoc(ref, {
+                        email: email.toLowerCase(),
+                        chatsJson: JSON.stringify(chatsArr || []),
+                        updatedAt: Date.now()
+                    }, { merge: true });
+                    const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve('timeout'), 6000));
+                    const res = await Promise.race([savePromise, timeoutPromise]);
+                    return res !== 'timeout';
+                } catch (_) {
+                    return false;
+                }
+            },
+            loadEmailChats: async function (email) {
+                if (!this.ready || !this.db || !email) return null;
+                try {
+                    const snap = await getDoc(this.docRefForEmail(email));
+                    if (snap.exists() && snap.data().chatsJson) {
+                        return JSON.parse(snap.data().chatsJson);
+                    }
+                    return [];
+                } catch (_) {
+                    return null;
+                }
+            },
+            subscribeEmailChats: function (email, onUpdate) {
+                if (!this.ready || !this.db || !email) return () => {};
+                try {
+                    return onSnapshot(this.docRefForEmail(email), (snap) => {
+                        if (snap.exists() && snap.data().chatsJson) {
+                            try {
+                                const parsed = JSON.parse(snap.data().chatsJson);
+                                if (Array.isArray(parsed)) onUpdate(parsed, snap.data().updatedAt || 0);
+                            } catch (_) {}
+                        }
+                    }, () => {});
+                } catch (_) {
+                    return () => {};
+                }
+            }
+        };
+    </script>
+    <style>
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #2d3748; border-radius: 9999px; }
+        ::-webkit-scrollbar-thumb:hover { background: #4a5568; }
+        .glass-panel {
+            background: rgba(22, 29, 48, 0.78);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+        .prose pre {
+            background: #0d1117 !important;
+            border: 1px solid #30363d;
+            border-radius: 0.75rem;
+            padding: 0;
+            margin: 0.75rem 0;
+            overflow: hidden;
+        }
+        .prose code:not(pre code) {
+            background: rgba(99, 102, 241, 0.16);
+            color: #a5b4fc;
+            padding: 0.15rem 0.4rem;
+            border-radius: 0.375rem;
+            font-size: 0.85em;
+        }
+        .prose p { margin-bottom: 0.65rem; line-height: 1.65; }
+        .prose ul, .prose ol { margin-left: 1.25rem; margin-bottom: 0.65rem; }
+        .prose ul { list-style-type: disc; }
+        .prose ol { list-style-type: decimal; }
+        .typing-dot { animation: typingBounce 1.4s infinite ease-in-out both; }
+        .typing-dot:nth-child(1) { animation-delay: -0.32s; }
+        .typing-dot:nth-child(2) { animation-delay: -0.16s; }
+        @keyframes typingBounce {
+            0%, 80%, 100% { transform: scale(0); opacity: 0.4; }
+            40% { transform: scale(1); opacity: 1; }
+        }
+        @keyframes wavePulse {
+            0%, 100% { height: 8px; }
+            50% { height: 28px; }
+        }
+        .voice-bar { animation: wavePulse 0.9s infinite ease-in-out; }
+        .voice-bar:nth-child(2) { animation-delay: 0.15s; }
+        .voice-bar:nth-child(3) { animation-delay: 0.3s; }
+        .voice-bar:nth-child(4) { animation-delay: 0.45s; }
+        .voice-bar:nth-child(5) { animation-delay: 0.2s; }
+    </style>
+</head>
+<body class="bg-nexus-bg text-slate-100 font-sans antialiased overflow-x-hidden selection:bg-indigo-500 selection:text-white">
+
+    <!-- 2-GMAIL STRICT WHITELIST LOGIN SCREEN -->
+    <div id="loginScreen" class="fixed inset-0 z-50 bg-nexus-bg flex items-center justify-center p-4">
+        <div class="w-full max-w-md glass-panel rounded-3xl p-7 shadow-2xl border border-indigo-500/30 relative overflow-hidden">
+            <div class="absolute -top-20 -right-20 w-48 h-48 bg-indigo-600/20 rounded-full blur-3xl pointer-events-none"></div>
+            <div class="absolute -bottom-20 -left-20 w-48 h-48 bg-amber-500/15 rounded-full blur-3xl pointer-events-none"></div>
+
+            <div class="text-center mb-6 relative">
+                <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-400/30 text-amber-300 text-xs font-semibold mb-3">
+                    <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
+                    <span>PRIVATE 2-GMAIL CLOUD EDITION</span>
+                </div>
+                <h1 class="text-2xl font-bold bg-gradient-to-r from-white via-indigo-200 to-amber-200 bg-clip-text text-transparent">
+                    Nexus AI Studio
+                </h1>
+                <p class="text-slate-400 text-sm mt-1.5">
+                    Authorized Private Access &bull; Created by <span class="text-indigo-300 font-medium">Ali Hassan</span>
+                </p>
+            </div>
+
+            <div id="loginErrorBox" class="hidden mb-4 p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs flex items-start gap-2">
+                <i data-lucide="alert-octagon" class="w-4 h-4 text-rose-400 shrink-0 mt-0.5"></i>
+                <span id="loginErrorText">Access Denied.</span>
+            </div>
+
+            <div class="space-y-3">
+                <label class="block text-xs font-medium text-slate-300">Enter Authorized Gmail Account</label>
+                <input id="loginEmailInput" type="email" autocomplete="email" placeholder="Enter your private Gmail..."
+                    onkeydown="if(event.key==='Enter') handleAuthorizedLogin()"
+                    class="w-full px-4 py-3 rounded-xl bg-nexus-input border border-nexus-border text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+
+                <button onclick="handleAuthorizedLogin()"
+                    class="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-semibold text-sm shadow-lg shadow-indigo-600/25 transition flex items-center justify-center gap-2">
+                    <i data-lucide="log-in" class="w-4 h-4"></i>
+                    <span>Verify &amp; Unlock Private Studio</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MAIN APP SHELL -->
+    <div id="appShell" class="hidden h-screen w-full flex overflow-hidden">
+        <!-- Mobile Sidebar Backdrop -->
+        <div id="sidebarBackdrop" onclick="toggleSidebar(false)" class="fixed inset-0 bg-black/60 z-30 hidden lg:hidden"></div>
+
+        <!-- SIDEBAR -->
+        <aside id="sidebar" class="fixed lg:static inset-y-0 left-0 z-40 w-72 bg-nexus-sidebar border-r border-nexus-border flex flex-col transform -translate-x-full lg:translate-x-0 transition-transform duration-200">
+            <div class="p-4 border-b border-nexus-border flex items-center justify-between">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-amber-500 flex items-center justify-center shadow-md">
+                        <i data-lucide="crown" class="w-5 h-5 text-white"></i>
+                    </div>
+                    <div>
+                        <div class="text-sm font-bold text-white flex items-center gap-1.5">
+                            <span>Nexus AI</span>
+                            <span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/30">PRO MAX</span>
+                        </div>
+                        <p class="text-[11px] text-slate-400">2-Gmail Cloud Sync</p>
+                    </div>
+                </div>
+                <button onclick="toggleSidebar(false)" class="lg:hidden p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+
+            <div class="p-3 space-y-2.5">
+                <button onclick="createNewChat()"
+                    class="w-full py-2.5 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium flex items-center justify-center gap-2 shadow-md transition">
+                    <i data-lucide="plus" class="w-4 h-4"></i>
+                    <span>New Private Chat</span>
+                </button>
+                <div class="relative">
+                    <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+                    <input id="chatSearchInput" type="text" oninput="renderChatHistoryList()" placeholder="Search chat record..."
+                        class="w-full pl-8 pr-3 py-2 rounded-xl bg-nexus-input border border-nexus-border text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+                </div>
+            </div>
+
+            <div id="chatHistoryList" class="flex-1 overflow-y-auto px-3 py-1 space-y-1"></div>
+
+            <div class="p-3 border-t border-nexus-border space-y-2 bg-slate-950/40">
+                <div class="px-2.5 py-2 rounded-xl bg-nexus-card border border-nexus-border/70 flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                        <div id="activeUserEmailBadge" class="text-xs font-medium text-indigo-300 truncate">Private Account</div>
+                        <div id="sidebarSyncStatus" class="text-[10px] text-emerald-400 flex items-center gap-1 mt-0.5">
+                            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block"></span>
+                            <span>Cloud Sync Ready</span>
+                        </div>
+                    </div>
+                    <button onclick="logoutAuthorizedUser()" title="Switch Gmail / Logout"
+                        class="p-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 transition shrink-0">
+                        <i data-lucide="log-out" class="w-4 h-4"></i>
+                    </button>
+                </div>
+                <div class="grid grid-cols-2 gap-1.5">
+                    <button onclick="exportCurrentChatTxt()" class="py-2 px-2.5 rounded-xl bg-nexus-input hover:bg-slate-800 text-xs text-slate-300 flex items-center justify-center gap-1.5 transition">
+                        <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                        <span>Export .txt</span>
+                    </button>
+                    <button onclick="openSettingsModal()" class="py-2 px-2.5 rounded-xl bg-nexus-input hover:bg-slate-800 text-xs text-slate-300 flex items-center justify-center gap-1.5 transition">
+                        <i data-lucide="settings" class="w-3.5 h-3.5"></i>
+                        <span>Settings</span>
+                    </button>
+                </div>
+            </div>
+        </aside>
+
+        <!-- MAIN WORKSPACE -->
+        <main class="flex-1 flex flex-col min-w-0 bg-nexus-bg relative">
+            <!-- Top Header -->
+            <header class="h-14 px-3 sm:px-5 border-b border-nexus-border bg-nexus-sidebar/70 backdrop-blur-md flex items-center justify-between gap-2 shrink-0">
+                <div class="flex items-center gap-2 min-w-0">
+                    <button onclick="toggleSidebar(true)" class="lg:hidden p-2 rounded-xl bg-nexus-input text-slate-300 hover:text-white">
+                        <i data-lucide="menu" class="w-5 h-5"></i>
+                    </button>
+                    <h2 id="currentChatTitle" class="text-sm sm:text-base font-semibold text-white truncate">New Private Chat</h2>
+                    <span id="headerCloudBadge" class="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px]">
+                        <i data-lucide="cloud-check" class="w-3 h-3"></i>
+                        <span>Cloud Synced</span>
+                    </span>
+                </div>
+
+                <div class="flex items-center gap-2 shrink-0">
+                    <button onclick="openLiveVoiceModal()"
+                        class="px-3 py-1.5 rounded-xl bg-gradient-to-r from-pink-600 to-indigo-600 hover:from-pink-500 hover:to-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-md transition">
+                        <i data-lucide="phone-call" class="w-3.5 h-3.5"></i>
+                        <span>Call Ali Hassan ki AI</span>
+                    </button>
+                </div>
+            </header>
+
+            <!-- Chat Messages Scroll Area -->
+            <div id="chatMessagesContainer" class="flex-1 overflow-y-auto px-3 sm:px-6 py-5 space-y-5">
+                <!-- Welcome Screen -->
+                <div id="welcomeScreen" class="max-w-2xl mx-auto text-center py-10 px-4">
+                    <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-400/30 text-amber-300 text-xs font-semibold mb-4">
+                        <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+                        <span>ULTRA PRO MAX &bull; 2-GMAIL CLOUD EDITION</span>
+                    </div>
+                    <h1 class="text-2xl sm:text-3xl font-bold text-white mb-2">Assalam-o-Alaikum, Ali Hassan!</h1>
+                    <p class="text-sm text-slate-400 mb-6">
+                        Aapki chats dono authorized Gmails par cross-device cloud sync hoti hain. Neeche se koi mode chunein ya seedha sawal poochein.
+                    </p>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left">
+                        <button onclick="selectModeFromMenu('chat'); document.getElementById('promptInput').value='Mujhe ek modern business plan bana kar do'; handleSend();"
+                            class="p-3.5 rounded-2xl glass-panel hover:border-indigo-500/50 transition">
+                            <div class="text-xs font-semibold text-indigo-300 mb-1">Smart AI Chat</div>
+                            <div class="text-xs text-slate-400">Urdu, Punjabi, English ya Pashto mein kisi bhi topic par jawab lein.</div>
+                        </button>
+                        <button onclick="selectModeFromMenu('code')"
+                            class="p-3.5 rounded-2xl glass-panel hover:border-emerald-500/50 transition">
+                            <div class="text-xs font-semibold text-emerald-300 mb-1">Write Any Code + Live Run</div>
+                            <div class="text-xs text-slate-400">HTML, Python, JS ya React code banayein, preview dekhein aur download karein.</div>
+                        </button>
+                        <button onclick="selectModeFromMenu('image')"
+                            class="p-3.5 rounded-2xl glass-panel hover:border-amber-500/50 transition">
+                            <div class="text-xs font-semibold text-amber-300 mb-1">Create 4K AI Picture</div>
+                            <div class="text-xs text-slate-400">Kisi bhi manzar, logo ya portrait ki high-resolution tasveer banayein.</div>
+                        </button>
+                        <button onclick="selectModeFromMenu('video')"
+                            class="p-3.5 rounded-2xl glass-panel hover:border-cyan-500/50 transition">
+                            <div class="text-xs font-semibold text-cyan-300 mb-1">Create AI Video &amp; Cartoon (Free)</div>
+                            <div class="text-xs text-slate-400">3D Cartoon, Anime ya Cinematic AI Video scenes banayein aur download karein.</div>
+                        </button>
+                        <button onclick="openLiveVoiceModal()"
+                            class="p-3.5 rounded-2xl glass-panel hover:border-pink-500/50 transition sm:col-span-2">
+                            <div class="text-xs font-semibold text-pink-300 mb-1">Live Voice Call with Ali Hassan ki AI</div>
+                            <div class="text-xs text-slate-400">Real phone call ki tarah Ali Hassan ki AI se bol kar baat karein.</div>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Input Composer Footer -->
+            <footer class="p-3 sm:p-4 border-t border-nexus-border bg-nexus-sidebar/80 backdrop-blur-md">
+                <div class="max-w-3xl mx-auto relative">
+                    <!-- Active Mode Indicator Pill -->
+                    <div id="activeModeBar" class="hidden mb-2 px-3 py-1.5 rounded-xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-between gap-2 text-xs">
+                        <div class="flex items-center gap-2">
+                            <span id="activeModeLabel" class="font-semibold text-indigo-300">Mode: Smart Chat</span>
+                            <select id="codeLangSelect" class="hidden bg-slate-900 border border-slate-700 rounded-lg px-2 py-0.5 text-xs text-slate-200">
+                                <option value="HTML/CSS/JS">HTML/CSS/JS</option>
+                                <option value="Python">Python</option>
+                                <option value="JavaScript">JavaScript</option>
+                                <option value="React">React</option>
+                                <option value="C++">C++</option>
+                                <option value="Java">Java</option>
+                            </select>
+                            <select id="videoStyleSelect" class="hidden bg-slate-900 border border-slate-700 rounded-lg px-2 py-0.5 text-xs text-slate-200">
+                                <option value="3D Pixar Cartoon">3D Pixar Cartoon</option>
+                                <option value="2D Anime Cartoon">2D Anime Cartoon</option>
+                                <option value="Cinematic Movie">Cinematic Movie</option>
+                                <option value="Kids Moral Story">Kids Moral Story</option>
+                            </select>
+                        </div>
+                        <button onclick="selectModeFromMenu('chat')" class="text-slate-400 hover:text-white text-xs">Reset</button>
+                    </div>
+
+                    <!-- Plus Action Menu Popup -->
+                    <div id="plusActionMenu" class="hidden absolute bottom-16 left-0 w-64 glass-panel rounded-2xl p-2 shadow-2xl border border-indigo-500/30 z-30 space-y-1">
+                        <button onclick="selectModeFromMenu('chat')" class="w-full px-3 py-2 rounded-xl hover:bg-slate-800/80 text-left text-xs text-slate-200 flex items-center gap-2.5">
+                            <i data-lucide="message-square" class="w-4 h-4 text-indigo-400"></i>
+                            <span>Smart AI Chat</span>
+                        </button>
+                        <button onclick="selectModeFromMenu('code')" class="w-full px-3 py-2 rounded-xl hover:bg-slate-800/80 text-left text-xs text-slate-200 flex items-center gap-2.5">
+                            <i data-lucide="code-2" class="w-4 h-4 text-emerald-400"></i>
+                            <span>Write Any Code</span>
+                        </button>
+                        <button onclick="selectModeFromMenu('image')" class="w-full px-3 py-2 rounded-xl hover:bg-slate-800/80 text-left text-xs text-slate-200 flex items-center gap-2.5">
+                            <i data-lucide="image" class="w-4 h-4 text-amber-400"></i>
+                            <span>Create 4K Picture</span>
+                        </button>
+                        <button onclick="selectModeFromMenu('video')" class="w-full px-3 py-2 rounded-xl hover:bg-slate-800/80 text-left text-xs text-cyan-300 font-medium flex items-center gap-2.5">
+                            <i data-lucide="clapperboard" class="w-4 h-4 text-cyan-400"></i>
+                            <span>Create AI Video / Cartoon (Free)</span>
+                        </button>
+                        <button onclick="openTemplatesModal()" class="w-full px-3 py-2 rounded-xl hover:bg-slate-800/80 text-left text-xs text-slate-200 flex items-center gap-2.5">
+                            <i data-lucide="layout-template" class="w-4 h-4 text-purple-400"></i>
+                            <span>Pro Prompt Templates</span>
+                        </button>
+                        <button onclick="openLiveVoiceModal()" class="w-full px-3 py-2 rounded-xl hover:bg-slate-800/80 text-left text-xs text-pink-300 font-medium flex items-center gap-2.5">
+                            <i data-lucide="phone-call" class="w-4 h-4 text-pink-400"></i>
+                            <span>Call Ali Hassan ki AI</span>
+                        </button>
+                    </div>
+
+                    <div class="flex items-end gap-2 bg-nexus-input border border-nexus-border focus-within:border-indigo-500 rounded-2xl p-2 shadow-lg">
+                        <button id="plusMenuBtn" onclick="event.stopPropagation(); togglePlusMenu()" title="Tools & Modes"
+                            class="p-2.5 rounded-xl bg-slate-800 hover:bg-indigo-600 text-slate-200 hover:text-white transition shrink-0">
+                            <i data-lucide="plus" class="w-5 h-5"></i>
+                        </button>
+
+                        <textarea id="promptInput" rows="1" placeholder="Message Nexus AI (Urdu, Punjabi, English, Pashto)..."
+                            oninput="autoResizeTextarea(this)"
+                            onkeydown="if(event.key==='Enter' && !event.shiftKey){ event.preventDefault(); handleSend(); }"
+                            class="flex-1 bg-transparent text-sm text-white placeholder-slate-400 resize-none max-h-36 py-2 px-1 focus:outline-none"></textarea>
+
+                        <button id="micInputBtn" onclick="toggleVoiceInput()" title="Voice Input"
+                            class="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 transition shrink-0">
+                            <i data-lucide="mic" class="w-4 h-4"></i>
+                        </button>
+
+                        <button id="sendBtn" onclick="handleSend()" title="Send Message"
+                            class="p-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white transition shrink-0 shadow-md">
+                            <i data-lucide="send" class="w-4 h-4"></i>
+                        </button>
+                    </div>
+                </div>
+            </footer>
+        </main>
+    </div>
+
+    <!-- LIVE VOICE CALL MODAL (ALI HASSAN KI AI) -->
+    <div id="liveVoiceModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
+        <div class="w-full max-w-sm glass-panel rounded-3xl p-6 text-center border border-pink-500/30 shadow-2xl">
+            <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-pink-500/15 border border-pink-400/30 text-pink-300 text-xs font-semibold mb-4">
+                <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                <span id="liveCallTimer">00:00</span>
+            </div>
+
+            <div class="w-24 h-24 mx-auto rounded-full bg-gradient-to-br from-pink-500 via-purple-600 to-indigo-600 p-1 shadow-xl mb-3">
+                <div class="w-full h-full rounded-full bg-slate-900 flex items-center justify-center">
+                    <i data-lucide="sparkles" class="w-10 h-10 text-pink-300"></i>
+                </div>
+            </div>
+
+            <h3 class="text-xl font-bold text-white">Ali Hassan ki AI</h3>
+            <p id="liveVoiceStatus" class="text-xs text-pink-300 mt-1 min-h-[1.25rem]">Connecting call...</p>
+
+            <!-- Live Waveform -->
+            <div id="rimshaWaveContainer" class="h-10 flex items-center justify-center gap-1.5 my-4">
+                <span class="voice-bar w-1.5 bg-pink-400 rounded-full"></span>
+                <span class="voice-bar w-1.5 bg-purple-400 rounded-full"></span>
+                <span class="voice-bar w-1.5 bg-indigo-400 rounded-full"></span>
+                <span class="voice-bar w-1.5 bg-pink-400 rounded-full"></span>
+                <span class="voice-bar w-1.5 bg-purple-400 rounded-full"></span>
+            </div>
+
+            <div id="liveCallTranscriptBox" class="mb-4 p-3 rounded-2xl bg-slate-950/70 border border-slate-800 text-left text-xs text-slate-300 max-h-28 overflow-y-auto">
+                Ali Hassan ki AI: Assalam-o-Alaikum, main Ali Hassan ki AI bol rahi hoon, kaise ho? Main aap ki kya madad kar sakti hoon?
+            </div>
+
+            <!-- Fallback Manual Text/Speak Input if Mic Blocked -->
+            <div class="flex items-center gap-1.5 mb-4">
+                <input id="liveCallManualInput" type="text" placeholder="Type to Ali Hassan ki AI if mic is off..."
+                    onkeydown="if(event.key==='Enter') sendManualLiveCallText()"
+                    class="flex-1 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-pink-500" />
+                <button onclick="sendManualLiveCallText()" class="px-3 py-2 rounded-xl bg-pink-600 hover:bg-pink-500 text-white text-xs font-medium">
+                    Send
+                </button>
+            </div>
+
+            <div class="flex items-center justify-center gap-4">
+                <button id="toggleCallMuteBtn" onclick="toggleCallMute()" class="p-3.5 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-200 transition" title="Mute / Unmute">
+                    <i data-lucide="mic" class="w-5 h-5"></i>
+                </button>
+                <button onclick="closeLiveVoiceModal()" class="p-4 rounded-full bg-rose-600 hover:bg-rose-500 text-white shadow-lg shadow-rose-600/30 transition" title="End Call">
+                    <i data-lucide="phone-off" class="w-6 h-6"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- PRO TEMPLATES MODAL -->
+    <div id="templatesModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="w-full max-w-lg glass-panel rounded-3xl p-5 border border-indigo-500/30">
+            <div class="flex items-center justify-between mb-4">
+                <h3 class="text-base font-bold text-white">Pro Prompt Templates</h3>
+                <button onclick="document.getElementById('templatesModal').classList.add('hidden')" class="p-1.5 rounded-lg text-slate-400 hover:text-white">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+            <div id="templatesList" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-80 overflow-y-auto"></div>
+        </div>
+    </div>
+
+    <!-- HTML CODE PREVIEW MODAL -->
+    <div id="codePreviewModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6">
+        <div class="w-full max-w-4xl h-[82vh] glass-panel rounded-3xl overflow-hidden flex flex-col border border-indigo-500/30">
+            <div class="px-4 py-3 border-b border-nexus-border flex items-center justify-between bg-slate-950/70">
+                <span class="text-xs font-semibold text-indigo-300">Live HTML App Preview</span>
+                <button onclick="document.getElementById('codePreviewModal').classList.add('hidden')" class="px-3 py-1 rounded-lg bg-rose-500/20 text-rose-300 text-xs">Close</button>
+            </div>
+            <iframe id="codePreviewFrame" class="w-full flex-1 bg-white"></iframe>
+        </div>
+    </div>
+
+    <!-- SETTINGS MODAL -->
+    <div id="settingsModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="w-full max-w-md glass-panel rounded-3xl p-5 border border-indigo-500/30 space-y-4">
+            <div class="flex items-center justify-between">
+                <h3 class="text-base font-bold text-white">Account &amp; GitHub API Settings</h3>
+                <button onclick="document.getElementById('settingsModal').classList.add('hidden')" class="p-1.5 rounded-lg text-slate-400 hover:text-white">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+            <div class="p-3 rounded-2xl bg-slate-900/80 border border-slate-800 text-xs space-y-1">
+                <div class="text-slate-400">Logged in Gmail:</div>
+                <div id="settingsEmailDisplay" class="font-mono text-indigo-300 font-semibold">Private Account</div>
+                <div class="text-slate-400 pt-1">Creator: <span class="text-white">Ali Hassan</span></div>
+            </div>
+            <div class="space-y-1.5">
+                <label class="block text-xs font-medium text-slate-300">Gemini API Key (For GitHub Pages Hosting)</label>
+                <div class="flex gap-2">
+                    <input id="customApiKeyInput" type="password" placeholder="AIzaSy... (Optional on Canvas)"
+                        class="flex-1 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+                    <button onclick="saveCustomApiKey()" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">
+                        Save
+                    </button>
+                </div>
+                <p class="text-[11px] text-slate-400">Agar aap yeh file GitHub Pages par upload karein to apni free Google AI Studio API key yahan save kar sakte hain.</p>
+            </div>
+            <button onclick="clearAllChatsForCurrentEmail()" class="w-full py-2.5 px-4 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-rose-200 text-xs font-semibold transition">
+                Clear All Chats for This Gmail
+            </button>
+        </div>
+    </div>
+
+    <!-- TOAST NOTIFICATION -->
+    <div id="toastBox" class="hidden fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-slate-900/95 border border-indigo-500/40 text-xs text-white shadow-xl"></div>
+
+    <script>
+        const ALLOWED_GMAILS = [
+            'alihasssangondal6@gmail.com',
+            'suleman0ali0@gmail.com'
+        ];
+        const SESSION_EMAIL_KEY = 'nexus_authorized_gmail_v1';
+        const MIC_GRANTED_KEY = 'nexus_mic_permission_granted_v1';
+        const CUSTOM_API_KEY_STORAGE = 'nexus_custom_gemini_api_key_v1';
+        const apiKey = "";
+
+        function getEffectiveApiKey() {
+            if (apiKey) return apiKey;
+            try {
+                return String(localStorage.getItem(CUSTOM_API_KEY_STORAGE) || '').trim();
+            } catch (_) {
+                return '';
+            }
+        }
+
+        function saveCustomApiKey() {
+            const val = String(document.getElementById('customApiKeyInput')?.value || '').trim();
+            try {
+                if (val) {
+                    localStorage.setItem(CUSTOM_API_KEY_STORAGE, val);
+                    showToast('API Key saved!');
+                } else {
+                    localStorage.removeItem(CUSTOM_API_KEY_STORAGE);
+                    showToast('API Key cleared');
+                }
+            } catch (_) {}
+        }
+
+        const PRO_TEMPLATES = [
+            { title: '3D Pixar AI Cartoon Video', mode: 'video', lang: 'HTML/CSS/JS', prompt: 'A cute little hero boy and his glowing robotic cat exploring a magical floating city in Lahore' },
+            { title: 'Full-Stack Web App', mode: 'code', lang: 'HTML/CSS/JS', prompt: 'Create a complete single-file responsive modern portfolio and booking web application with dark mode.' },
+            { title: 'Viral YouTube Script', mode: 'chat', lang: 'HTML/CSS/JS', prompt: 'Write an engaging, high-retention YouTube video script in Urdu & English mix about AI tools.' },
+            { title: '4K Logo & Banner', mode: 'image', lang: 'HTML/CSS/JS', prompt: 'Ultra-detailed 3D luxury gold and neon indigo esports & tech studio logo on dark obsidian background' }
+        ];
+
+        let currentUserEmail = null;
+        let chats = [];
+        let activeChatId = null;
+        let currentMode = 'chat';
+        let unsubscribeCloud = null;
+        let lastCloudSyncStamp = 0;
+
+        // Voice & Call State
+        let micAccessGranted = false;
+        try { micAccessGranted = localStorage.getItem(MIC_GRANTED_KEY) === '1'; } catch (_) {}
+        let activeRecognitionInstance = null;
+        let isRecognitionRunning = false;
+        let isRecognitionTransitioning = false;
+        let isLiveCallActive = false;
+        let isCallMuted = false;
+        let callTimerInterval = null;
+        let callSeconds = 0;
+        let callHistory = [];
+        let activeAudioEl = null;
+
+        function safeCreateIcons() {
+            try {
+                if (window.lucide && typeof window.lucide.createIcons === 'function') {
+                    window.lucide.createIcons();
+                }
+            } catch (_) {}
+        }
+
+        function showToast(msg) {
+            const box = document.getElementById('toastBox');
+            if (!box) return;
+            box.textContent = msg;
+            box.classList.remove('hidden');
+            clearTimeout(window.__toastTimer);
+            window.__toastTimer = setTimeout(() => box.classList.add('hidden'), 2800);
+        }
+
+        function escapeHtml(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function getLocalCacheKey(email) {
+            return 'nexus_chats_cache_' + String(email || '').toLowerCase().replace(/[^a-z0-9]/g, '_');
+        }
+
+        function loadLocalChats(email) {
+            try {
+                const raw = localStorage.getItem(getLocalCacheKey(email));
+                const parsed = raw ? JSON.parse(raw) : [];
+                return Array.isArray(parsed) ? parsed : [];
+            } catch (_) {
+                return [];
+            }
+        }
+
+        function saveLocalChats(email, list) {
+            try {
+                localStorage.setItem(getLocalCacheKey(email), JSON.stringify(list || []));
+            } catch (_) {
+                try {
+                    const slimList = (list || []).map(c => ({
+                        ...c,
+                        messages: (c.messages || []).map(m => m.type === 'video' ? { ...m, frames: [] } : m)
+                    }));
+                    localStorage.setItem(getLocalCacheKey(email), JSON.stringify(slimList));
+                } catch (__) {}
+            }
+        }
+
+        async function persistChats() {
+            if (!currentUserEmail) return;
+            saveLocalChats(currentUserEmail, chats);
+            const badge = document.getElementById('sidebarSyncStatus');
+            if (badge) badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-400 inline-block"></span><span>Syncing...</span>';
+            if (window.__nexusCloud && window.__nexusCloud.ready) {
+                const cloudSafeChats = chats.map(c => ({
+                    ...c,
+                    messages: (c.messages || []).map(m => m.type === 'video' ? { ...m, frames: [], content: '[AI Video] ' + (m.content || '') } : m)
+                }));
+                const ok = await window.__nexusCloud.saveEmailChats(currentUserEmail, cloudSafeChats);
+                if (badge) {
+                    badge.innerHTML = ok
+                        ? '<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block"></span><span>Cloud Synced</span>'
+                        : '<span class="w-1.5 h-1.5 rounded-full bg-indigo-400 inline-block"></span><span>Saved Locally</span>';
+                }
+            } else if (badge) {
+                badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-indigo-400 inline-block"></span><span>Device Saved</span>';
+            }
+        }
+
+        async function handleAuthorizedLogin() {
+            const input = document.getElementById('loginEmailInput');
+            const errBox = document.getElementById('loginErrorBox');
+            const errText = document.getElementById('loginErrorText');
+            const email = String(input ? input.value : '').trim().toLowerCase();
+
+            if (!ALLOWED_GMAILS.includes(email)) {
+                if (errText) errText.textContent = 'Access Denied! Yeh Gmail authorized nahi hai.';
+                if (errBox) errBox.classList.remove('hidden');
+                return;
+            }
+
+            if (errBox) errBox.classList.add('hidden');
+            try { localStorage.setItem(SESSION_EMAIL_KEY, email); } catch (_) {}
+            try { sessionStorage.setItem(SESSION_EMAIL_KEY, email); } catch (_) {}
+            try { window.name = 'NEXUS_AUTH:' + email; } catch (_) {}
+            await activateAuthorizedSession(email);
+        }
+
+        async function activateAuthorizedSession(email) {
+            currentUserEmail = email.toLowerCase();
+            document.getElementById('loginScreen').classList.add('hidden');
+            document.getElementById('appShell').classList.remove('hidden');
+            document.getElementById('activeUserEmailBadge').textContent = currentUserEmail;
+            document.getElementById('settingsEmailDisplay').textContent = currentUserEmail;
+
+            chats = loadLocalChats(currentUserEmail);
+
+            if (window.__nexusCloud) {
+                const ready = await window.__nexusCloud.init();
+                if (ready) {
+                    const cloudChats = await window.__nexusCloud.loadEmailChats(currentUserEmail);
+                    if (Array.isArray(cloudChats) && cloudChats.length > 0) {
+                        chats = cloudChats;
+                        saveLocalChats(currentUserEmail, chats);
+                    } else if (chats.length > 0) {
+                        await window.__nexusCloud.saveEmailChats(currentUserEmail, chats);
+                    }
+                    if (typeof unsubscribeCloud === 'function') unsubscribeCloud();
+                    unsubscribeCloud = window.__nexusCloud.subscribeEmailChats(currentUserEmail, (remoteChats, updatedAt) => {
+                        if (updatedAt > lastCloudSyncStamp) {
+                            lastCloudSyncStamp = updatedAt;
+                            chats = remoteChats;
+                            saveLocalChats(currentUserEmail, chats);
+                            if (!chats.some(c => c.id === activeChatId)) {
+                                activeChatId = chats[0] ? chats[0].id : null;
+                            }
+                            renderChatHistoryList();
+                            renderActiveChat();
+                        }
+                    });
+                }
+            }
+
+            if (chats.length === 0) {
+                createNewChat(false);
+            } else {
+                activeChatId = chats[0].id;
+                renderChatHistoryList();
+                renderActiveChat();
+            }
+            safeCreateIcons();
+        }
+
+        function logoutAuthorizedUser() {
+            if (typeof unsubscribeCloud === 'function') {
+                unsubscribeCloud();
+                unsubscribeCloud = null;
+            }
+            currentUserEmail = null;
+            try { localStorage.removeItem(SESSION_EMAIL_KEY); } catch (_) {}
+            try { sessionStorage.removeItem(SESSION_EMAIL_KEY); } catch (_) {}
+            try { window.name = ''; } catch (_) {}
+            document.getElementById('appShell').classList.add('hidden');
+            document.getElementById('loginScreen').classList.remove('hidden');
+            safeCreateIcons();
+        }
+
+        function toggleSidebar(forceState) {
+            const sb = document.getElementById('sidebar');
+            const bd = document.getElementById('sidebarBackdrop');
+            if (!sb || !bd) return;
+            const open = typeof forceState === 'boolean' ? forceState : sb.classList.contains('-translate-x-full');
+            if (open) {
+                sb.classList.remove('-translate-x-full');
+                bd.classList.remove('hidden');
+            } else {
+                sb.classList.add('-translate-x-full');
+                bd.classList.add('hidden');
+            }
+        }
+
+        function createNewChat(shouldPersist = true) {
+            const newChat = {
+                id: 'chat_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+                title: 'New Private Chat',
+                pinned: false,
+                updatedAt: Date.now(),
+                messages: []
+            };
+            chats.unshift(newChat);
+            activeChatId = newChat.id;
+            renderChatHistoryList();
+            renderActiveChat();
+            toggleSidebar(false);
+            if (shouldPersist) persistChats();
+        }
+
+        function getActiveChat() {
+            return chats.find(c => c.id === activeChatId) || null;
+        }
+
+        function renderChatHistoryList() {
+            const listEl = document.getElementById('chatHistoryList');
+            if (!listEl) return;
+            const query = String(document.getElementById('chatSearchInput')?.value || '').trim().toLowerCase();
+            const sorted = [...chats].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.updatedAt || 0) - (a.updatedAt || 0));
+            const filtered = sorted.filter(c => {
+                if (!query) return true;
+                if ((c.title || '').toLowerCase().includes(query)) return true;
+                return (c.messages || []).some(m => String(m.content || '').toLowerCase().includes(query));
+            });
+
+            listEl.innerHTML = filtered.map(c => {
+                const isActive = c.id === activeChatId;
+                return `
+                    <div onclick="selectChat('${c.id}')"
+                        class="group px-3 py-2.5 rounded-xl cursor-pointer flex items-center justify-between gap-2 text-xs transition ${isActive ? 'bg-indigo-600/25 border border-indigo-500/40 text-white' : 'hover:bg-slate-800/70 text-slate-300'}">
+                        <div class="flex items-center gap-2 min-w-0">
+                            <i data-lucide="${c.pinned ? 'pin' : 'message-square'}" class="w-3.5 h-3.5 shrink-0 ${c.pinned ? 'text-amber-400' : 'text-slate-400'}"></i>
+                            <span class="truncate">${escapeHtml(c.title || 'New Private Chat')}</span>
+                        </div>
+                        <div class="flex items-center gap-1 opacity-80 sm:opacity-0 group-hover:opacity-100">
+                            <button onclick="event.stopPropagation(); togglePinChat('${c.id}')" class="p-1 hover:text-amber-300" title="Pin">
+                                <i data-lucide="pin" class="w-3 h-3"></i>
+                            </button>
+                            <button onclick="event.stopPropagation(); deleteChat('${c.id}')" class="p-1 hover:text-rose-400" title="Delete">
+                                <i data-lucide="trash-2" class="w-3 h-3"></i>
+                            </button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            safeCreateIcons();
+        }
+
+        function selectChat(id) {
+            activeChatId = id;
+            renderChatHistoryList();
+            renderActiveChat();
+            toggleSidebar(false);
+        }
+
+        function togglePinChat(id) {
+            const c = chats.find(item => item.id === id);
+            if (!c) return;
+            c.pinned = !c.pinned;
+            renderChatHistoryList();
+            persistChats();
+        }
+
+        function deleteChat(id) {
+            chats = chats.filter(c => c.id !== id);
+            if (chats.length === 0) {
+                createNewChat(true);
+                return;
+            }
+            if (activeChatId === id) activeChatId = chats[0].id;
+            renderChatHistoryList();
+            renderActiveChat();
+            persistChats();
+        }
+
+        function clearAllChatsForCurrentEmail() {
+            chats = [];
+            createNewChat(true);
+            document.getElementById('settingsModal').classList.add('hidden');
+            showToast('All chats cleared for this Gmail');
+        }
+
+        function exportCurrentChatTxt() {
+            const chat = getActiveChat();
+            if (!chat || !chat.messages.length) {
+                showToast('No messages to export');
+                return;
+            }
+            const lines = chat.messages.map(m => `[${m.role.toUpperCase()}]: ${m.content}`);
+            const blob = new Blob([lines.join('\n\n')], { type: 'text/plain;charset=utf-8' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = (chat.title || 'nexus-chat').replace(/[^a-z0-9]/gi, '_') + '.txt';
+            a.click();
+        }
+
+        function renderActiveChat() {
+            const container = document.getElementById('chatMessagesContainer');
+            const welcome = document.getElementById('welcomeScreen');
+            const titleEl = document.getElementById('currentChatTitle');
+            const chat = getActiveChat();
+            if (!container || !chat) return;
+
+            if (titleEl) titleEl.textContent = chat.title || 'New Private Chat';
+            Array.from(container.children).forEach(child => {
+                if (child.id !== 'welcomeScreen') child.remove();
+            });
+
+            if (!chat.messages || chat.messages.length === 0) {
+                if (welcome) welcome.classList.remove('hidden');
+                return;
+            }
+
+            if (welcome) welcome.classList.add('hidden');
+            chat.messages.forEach(msg => appendMessageElement(msg));
+            container.scrollTop = container.scrollHeight;
+            safeCreateIcons();
+        }
+
+        function formatMarkdownWithCodeTools(text) {
+            if (!window.marked) return `<p>${escapeHtml(text)}</p>`;
+            const html = marked.parse(String(text || ''));
+            const wrapper = document.createElement('div');
+            wrapper.innerHTML = html;
+            wrapper.querySelectorAll('pre').forEach((pre) => {
+                const codeEl = pre.querySelector('code');
+                const rawCode = codeEl ? codeEl.textContent : pre.textContent;
+                const langClass = (codeEl && codeEl.className.match(/language-([a-z0-9+#-]+)/i)) || [];
+                const lang = (langClass[1] || 'code').toUpperCase();
+                if (window.hljs && codeEl) {
+                    try { hljs.highlightElement(codeEl); } catch (_) {}
+                }
+                const bar = document.createElement('div');
+                bar.className = 'flex items-center justify-between px-3 py-1.5 bg-slate-900 border-b border-slate-800 text-[11px] text-slate-300';
+                const encoded = encodeURIComponent(rawCode);
+                bar.innerHTML = `
+                    <span class="font-mono text-indigo-300">${escapeHtml(lang)}</span>
+                    <div class="flex items-center gap-2">
+                        <button onclick="copyEncodedCode('${encoded}')" class="hover:text-white">Copy</button>
+                        ${lang === 'HTML' ? `<button onclick="previewEncodedHtml('${encoded}')" class="text-emerald-300 hover:text-emerald-200">Run Preview</button>` : ''}
+                        <button onclick="downloadEncodedCode('${encoded}', '${escapeHtml(lang)}')" class="text-amber-300 hover:text-amber-200">Download</button>
+                    </div>
+                `;
+                pre.insertBefore(bar, pre.firstChild);
+            });
+            return wrapper.innerHTML;
+        }
+
+        function copyEncodedCode(encoded) {
+            const text = decodeURIComponent(encoded);
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            ta.remove();
+            showToast('Code copied!');
+        }
+
+        function previewEncodedHtml(encoded) {
+            const html = decodeURIComponent(encoded);
+            const frame = document.getElementById('codePreviewFrame');
+            if (frame) frame.srcdoc = html;
+            document.getElementById('codePreviewModal').classList.remove('hidden');
+        }
+
+        function downloadEncodedCode(encoded, lang) {
+            const text = decodeURIComponent(encoded);
+            const extMap = { HTML: 'html', PYTHON: 'py', JAVASCRIPT: 'js', REACT: 'jsx', 'C++': 'cpp', JAVA: 'java' };
+            const ext = extMap[String(lang || '').toUpperCase()] || 'txt';
+            const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = `ali_hassan_code_${Date.now()}.${ext}`;
+            a.click();
+        }
+
+        async function translateMessageToUrdu(encoded) {
+            const original = decodeURIComponent(encoded);
+            showToast('Urdu mein translate ho raha hai...');
+            const translated = await callGeminiText(`Translate this naturally into clear Urdu:\n\n${original}`);
+            let chat = getActiveChat();
+            if (!chat) return;
+            const aiMsg = { role: 'assistant', type: 'text', content: `**Urdu Translation:**\n\n${translated}`, timestamp: Date.now() };
+            chat.messages.push(aiMsg);
+            appendMessageElement(aiMsg);
+            const container = document.getElementById('chatMessagesContainer');
+            if (container) container.scrollTop = container.scrollHeight;
+            safeCreateIcons();
+            await persistChats();
+        }
+
+        function appendMessageElement(msg) {
+            const container = document.getElementById('chatMessagesContainer');
+            if (!container) return;
+            const row = document.createElement('div');
+            row.className = `max-w-3xl mx-auto flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`;
+
+            if (msg.role === 'user') {
+                row.innerHTML = `
+                    <div class="max-w-[85%] sm:max-w-[75%] px-4 py-3 rounded-2xl rounded-br-sm bg-indigo-600 text-white text-sm shadow-md whitespace-pre-wrap break-words">${escapeHtml(msg.content)}</div>
+                `;
+            } else if (msg.type === 'video' && Array.isArray(msg.frames) && msg.frames.length > 0) {
+                const vidId = 'ai_vid_' + (msg.timestamp || Date.now()) + '_' + Math.random().toString(36).slice(2, 6);
+                row.innerHTML = `
+                    <div class="max-w-[92%] sm:max-w-[78%] glass-panel rounded-2xl p-3 space-y-2.5 border border-cyan-500/30">
+                        <div class="flex items-center justify-between text-xs">
+                            <span class="font-semibold text-cyan-300 flex items-center gap-1.5">
+                                <i data-lucide="clapperboard" class="w-3.5 h-3.5"></i>
+                                <span>AI Video / Cartoon (${escapeHtml(msg.videoStyle || '3D Cartoon')})</span>
+                            </span>
+                            <span class="text-[11px] text-slate-400">Free HD Motion</span>
+                        </div>
+                        <canvas id="${vidId}" class="w-full rounded-xl border border-slate-700 bg-slate-950 aspect-video block"></canvas>
+                        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span class="text-slate-400 truncate max-w-[55%]">${escapeHtml(msg.content || 'AI Animated Video')}</span>
+                            <div class="flex items-center gap-2">
+                                <button onclick="replayAiVideoCanvas('${vidId}')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200">Replay</button>
+                                <button onclick="downloadAiVideoWebm('${vidId}')" class="px-2.5 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-medium">Download Video</button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+                container.appendChild(row);
+                setTimeout(() => initAiVideoCanvas(vidId, msg.frames, msg.captions || []), 60);
+                return;
+            } else if (msg.type === 'image' && msg.imageUrl) {
+                row.innerHTML = `
+                    <div class="max-w-[90%] sm:max-w-[75%] glass-panel rounded-2xl p-3 space-y-2">
+                        <img src="${msg.imageUrl}" alt="AI Generated" class="rounded-xl w-full h-auto border border-slate-700" />
+                        <div class="flex items-center justify-between text-xs text-slate-400">
+                            <span class="truncate">${escapeHtml(msg.content || 'Generated 4K Image')}</span>
+                            <a href="${msg.imageUrl}" download="nexus_ai_${Date.now()}.png" class="text-indigo-300 hover:underline shrink-0 ml-2">Download</a>
+                        </div>
+                    </div>
+                `;
+            } else {
+                const encodedMsg = encodeURIComponent(msg.content || '');
+                row.innerHTML = `
+                    <div class="max-w-[92%] sm:max-w-[82%] glass-panel rounded-2xl rounded-bl-sm px-4 py-3 text-sm text-slate-100 shadow-md">
+                        <div class="prose prose-invert max-w-none text-sm">${formatMarkdownWithCodeTools(msg.content)}</div>
+                        <div class="mt-2.5 pt-2 border-t border-slate-800/80 flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
+                            <button onclick="copyEncodedCode('${encodedMsg}')" class="hover:text-white flex items-center gap-1">
+                                <i data-lucide="copy" class="w-3 h-3"></i><span>Copy</span>
+                            </button>
+                            <button onclick="translateMessageToUrdu('${encodedMsg}')" class="hover:text-amber-300 flex items-center gap-1">
+                                <i data-lucide="languages" class="w-3 h-3"></i><span>Urdu Mein</span>
+                            </button>
+                        </div>
+                    </div>
+                `;
+            }
+            container.appendChild(row);
+        }
+
+        function togglePlusMenu() {
+            const menu = document.getElementById('plusActionMenu');
+            if (menu) menu.classList.toggle('hidden');
+        }
+
+        function selectModeFromMenu(mode) {
+            currentMode = mode;
+            const menu = document.getElementById('plusActionMenu');
+            const bar = document.getElementById('activeModeBar');
+            const label = document.getElementById('activeModeLabel');
+            const langSel = document.getElementById('codeLangSelect');
+            const vidSel = document.getElementById('videoStyleSelect');
+            if (menu) menu.classList.add('hidden');
+
+            if (mode === 'chat') {
+                if (bar) bar.classList.add('hidden');
+            } else {
+                if (bar) bar.classList.remove('hidden');
+                if (label) {
+                    if (mode === 'code') label.textContent = 'Mode: Write Any Code';
+                    else if (mode === 'video') label.textContent = 'Mode: AI Video & Cartoon';
+                    else label.textContent = 'Mode: Create 4K Picture';
+                }
+                if (langSel) langSel.classList.toggle('hidden', mode !== 'code');
+                if (vidSel) vidSel.classList.toggle('hidden', mode !== 'video');
+            }
+        }
+
+        function openTemplatesModal() {
+            document.getElementById('plusActionMenu')?.classList.add('hidden');
+            const list = document.getElementById('templatesList');
+            if (list) {
+                list.innerHTML = PRO_TEMPLATES.map((t, i) => `
+                    <button onclick="applyProTemplate(${i})" class="p-3 rounded-2xl bg-slate-900/90 hover:bg-indigo-950/50 border border-slate-800 hover:border-indigo-500/40 text-left transition">
+                        <div class="text-xs font-semibold text-indigo-300">${escapeHtml(t.title)}</div>
+                        <div class="text-[11px] text-slate-400 mt-1 line-clamp-2">${escapeHtml(t.prompt)}</div>
+                    </button>
+                `).join('');
+            }
+            document.getElementById('templatesModal').classList.remove('hidden');
+        }
+
+        function applyProTemplate(idx) {
+            const tpl = PRO_TEMPLATES[idx];
+            if (!tpl) return;
+            selectModeFromMenu(tpl.mode);
+            if (tpl.mode === 'code') {
+                const sel = document.getElementById('codeLangSelect');
+                if (sel) sel.value = tpl.lang;
+            }
+            const input = document.getElementById('promptInput');
+            if (input) {
+                input.value = tpl.prompt;
+                autoResizeTextarea(input);
+                input.focus();
+            }
+            document.getElementById('templatesModal').classList.add('hidden');
+        }
+
+        function openSettingsModal() {
+            const keyInput = document.getElementById('customApiKeyInput');
+            if (keyInput) keyInput.value = getEffectiveApiKey();
+            document.getElementById('settingsModal').classList.remove('hidden');
+        }
+
+        function autoResizeTextarea(el) {
+            el.style.height = 'auto';
+            el.style.height = Math.min(el.scrollHeight, 144) + 'px';
+        }
+
+        async function fetchWithRetry(url, options, maxRetries = 3) {
+            let delay = 1000;
+            for (let attempt = 0; attempt <= maxRetries; attempt++) {
+                try {
+                    const res = await fetch(url, options);
+                    if (res.ok || (res.status < 500 && res.status !== 429)) {
+                        return res;
+                    }
+                } catch (err) {
+                    if (attempt === maxRetries) throw err;
+                }
+                if (attempt < maxRetries) {
+                    await new Promise(r => setTimeout(r, delay));
+                    delay *= 2;
+                }
+            }
+            throw new Error('Network request failed');
+        }
+
+        async function callGeminiText(promptText, systemInstruction = '') {
+            const key = getEffectiveApiKey();
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${key}`;
+            const payload = {
+                contents: [{ role: 'user', parts: [{ text: promptText }] }]
+            };
+            if (systemInstruction) {
+                payload.systemInstruction = { parts: [{ text: systemInstruction }] };
+            }
+            const res = await fetchWithRetry(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+            if (data?.error?.message) {
+                return `API Note: ${data.error.message} (Settings mein Gemini API key check karein)`;
+            }
+            return data?.candidates?.[0]?.content?.parts?.[0]?.text || 'Maaf kijiye, is waqt jawab generate nahi ho saka.';
+        }
+
+        async function callImagenPicture(promptText) {
+            const key = getEffectiveApiKey();
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite-image:generateContent?key=${key}`;
+            const res = await fetchWithRetry(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    contents: [{ parts: [{ text: promptText }] }],
+                    generationConfig: { responseModalities: ['TEXT', 'IMAGE'] }
+                })
+            });
+            const data = await res.json();
+            const part = data?.candidates?.[0]?.content?.parts?.find(p => p.inlineData);
+            if (!part?.inlineData?.data) {
+                throw new Error(data?.error?.message || 'Image generation failed');
+            }
+            const mime = part.inlineData.mimeType || 'image/png';
+            return `data:${mime};base64,${part.inlineData.data}`;
+        }
+
+        const __aiVideoControllers = {};
+
+        async function generateAiVideoFrames(promptText, styleLabel) {
+            const scenePrompts = [
+                `${styleLabel} style, opening wide establishing shot: ${promptText}, vibrant cinematic lighting, smooth animated movie still, high detail`,
+                `${styleLabel} style, dynamic action close-up scene: ${promptText}, expressive motion, glowing particles, rich colors, animated film frame`,
+                `${styleLabel} style, epic finale scene: ${promptText}, dramatic golden lighting, joyful atmosphere, animated movie frame`
+            ];
+            const frames = [];
+            for (let i = 0; i < scenePrompts.length; i++) {
+                const imgUrl = await callImagenPicture(scenePrompts[i]);
+                frames.push(imgUrl);
+            }
+            const captions = [
+                promptText.slice(0, 48),
+                styleLabel + ' • Scene 2',
+                'Created with Ali Hassan ki AI'
+            ];
+            return { frames, captions };
+        }
+
+        function initAiVideoCanvas(canvasId, frameUrls, captions) {
+            const canvas = document.getElementById(canvasId);
+            if (!canvas) return;
+            const ctx = canvas.getContext('2d');
+            canvas.width = 960;
+            canvas.height = 540;
+
+            const loadedImgs = [];
+            let readyCount = 0;
+            frameUrls.forEach((src, idx) => {
+                const img = new Image();
+                img.onload = () => {
+                    loadedImgs[idx] = img;
+                    readyCount++;
+                    if (readyCount === 1) startLoop();
+                };
+                img.src = src;
+            });
+
+            const state = { startTime: performance.now(), rafId: null };
+            __aiVideoControllers[canvasId] = state;
+
+            function startLoop() {
+                if (state.rafId) cancelAnimationFrame(state.rafId);
+                state.startTime = performance.now();
+                const sceneDuration = 3200;
+                const totalDuration = sceneDuration * Math.max(1, frameUrls.length);
+
+                function render(now) {
+                    if (!document.getElementById(canvasId)) return;
+                    const elapsed = (now - state.startTime) % totalDuration;
+                    const sceneIdx = Math.min(frameUrls.length - 1, Math.floor(elapsed / sceneDuration));
+                    const sceneProgress = (elapsed % sceneDuration) / sceneDuration;
+                    const img = loadedImgs[sceneIdx] || loadedImgs[0];
+
+                    ctx.fillStyle = '#070a12';
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+                    if (img) {
+                        const zoom = 1.0 + sceneProgress * 0.14;
+                        const panX = (sceneIdx % 2 === 0 ? -1 : 1) * (sceneProgress - 0.5) * 38;
+                        const w = canvas.width * zoom;
+                        const h = canvas.height * zoom;
+                        const x = (canvas.width - w) / 2 + panX;
+                        const y = (canvas.height - h) / 2;
+                        ctx.drawImage(img, x, y, w, h);
+                    }
+
+                    // Smooth cinematic vignette & animated sparkles
+                    const grad = ctx.createLinearGradient(0, canvas.height - 130, 0, canvas.height);
+                    grad.addColorStop(0, 'rgba(0,0,0,0)');
+                    grad.addColorStop(1, 'rgba(0,0,0,0.78)');
+                    ctx.fillStyle = grad;
+                    ctx.fillRect(0, canvas.height - 130, canvas.width, 130);
+
+                    for (let p = 0; p < 14; p++) {
+                        const px = ((p * 73 + elapsed * 0.04) % canvas.width);
+                        const py = canvas.height - ((p * 41 + elapsed * 0.06) % canvas.height);
+                        ctx.fillStyle = 'rgba(255, 255, 255, 0.32)';
+                        ctx.beginPath();
+                        ctx.arc(px, py, 2.2, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+
+                    const cap = captions[sceneIdx] || '';
+                    if (cap) {
+                        ctx.fillStyle = '#ffffff';
+                        ctx.font = '600 22px Inter, sans-serif';
+                        ctx.textAlign = 'center';
+                        ctx.fillText(cap, canvas.width / 2, canvas.height - 34);
+                    }
+
+                    // Progress bar at bottom
+                    ctx.fillStyle = 'rgba(255,255,255,0.2)';
+                    ctx.fillRect(0, canvas.height - 5, canvas.width, 5);
+                    ctx.fillStyle = '#22d3ee';
+                    ctx.fillRect(0, canvas.height - 5, canvas.width * (elapsed / totalDuration), 5);
+
+                    state.rafId = requestAnimationFrame(render);
+                }
+                state.rafId = requestAnimationFrame(render);
+            }
+        }
+
+        function replayAiVideoCanvas(canvasId) {
+            const ctrl = __aiVideoControllers[canvasId];
+            if (ctrl) ctrl.startTime = performance.now();
+        }
+
+        function downloadAiVideoWebm(canvasId) {
+            const canvas = document.getElementById(canvasId);
+            if (!canvas || !canvas.captureStream || typeof MediaRecorder === 'undefined') {
+                showToast('Video recording is not supported in this browser');
+                return;
+            }
+            showToast('Recording AI Video (.webm)... 6 seconds');
+            replayAiVideoCanvas(canvasId);
+            const stream = canvas.captureStream(30);
+            const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+            const chunks = [];
+            recorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+            recorder.onstop = () => {
+                const blob = new Blob(chunks, { type: 'video/webm' });
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(blob);
+                a.download = 'ali_hassan_ai_video_' + Date.now() + '.webm';
+                a.click();
+                showToast('AI Video downloaded!');
+            };
+            recorder.start();
+            setTimeout(() => { if (recorder.state !== 'inactive') recorder.stop(); }, 6500);
+        }
+
+        async function handleSend() {
+            const input = document.getElementById('promptInput');
+            const rawText = String(input ? input.value : '').trim();
+            if (!rawText) return;
+
+            let chat = getActiveChat();
+            if (!chat) {
+                createNewChat(false);
+                chat = getActiveChat();
+            }
+
+            input.value = '';
+            autoResizeTextarea(input);
+            document.getElementById('welcomeScreen')?.classList.add('hidden');
+
+            const userMsg = { role: 'user', type: 'text', content: rawText, timestamp: Date.now() };
+            chat.messages.push(userMsg);
+            if (chat.messages.length === 1) {
+                chat.title = rawText.slice(0, 36) + (rawText.length > 36 ? '...' : '');
+                document.getElementById('currentChatTitle').textContent = chat.title;
+            }
+            chat.updatedAt = Date.now();
+            appendMessageElement(userMsg);
+            renderChatHistoryList();
+
+            const container = document.getElementById('chatMessagesContainer');
+            const typingRow = document.createElement('div');
+            typingRow.className = 'max-w-3xl mx-auto flex justify-start';
+            typingRow.innerHTML = `
+                <div class="glass-panel rounded-2xl px-4 py-3 flex items-center gap-1.5">
+                    <span class="typing-dot w-2 h-2 rounded-full bg-indigo-400"></span>
+                    <span class="typing-dot w-2 h-2 rounded-full bg-indigo-400"></span>
+                    <span class="typing-dot w-2 h-2 rounded-full bg-indigo-400"></span>
+                </div>
+            `;
+            container.appendChild(typingRow);
+            container.scrollTop = container.scrollHeight;
+
+            try {
+                if (currentMode === 'video') {
+                    const vStyle = document.getElementById('videoStyleSelect')?.value || '3D Pixar Cartoon';
+                    showToast('Generating 3 animated scenes for your AI Video...');
+                    const vidData = await generateAiVideoFrames(rawText, vStyle);
+                    typingRow.remove();
+                    const aiMsg = {
+                        role: 'assistant',
+                        type: 'video',
+                        content: rawText,
+                        videoStyle: vStyle,
+                        frames: vidData.frames,
+                        captions: vidData.captions,
+                        timestamp: Date.now()
+                    };
+                    chat.messages.push(aiMsg);
+                    appendMessageElement(aiMsg);
+                } else if (currentMode === 'image') {
+                    const imageUrl = await callImagenPicture(rawText);
+                    typingRow.remove();
+                    const aiMsg = { role: 'assistant', type: 'image', content: rawText, imageUrl, timestamp: Date.now() };
+                    chat.messages.push(aiMsg);
+                    appendMessageElement(aiMsg);
+                } else {
+                    const lang = document.getElementById('codeLangSelect')?.value || 'HTML/CSS/JS';
+                    const creatorProfile = `Creator & Owner Details: Name is Ali Hassan. Address/Origin: Korey Kot (Village/Town), Tehsil Kot Momin, District (Zila) Sargodha, Province (Suba) Punjab, Country Pakistan.`;
+                    const sys = currentMode === 'code'
+                        ? `You are Ali Hassan ki AI. ${creatorProfile} Write complete, clean, runnable ${lang} code with clear comments.`
+                        : `You are Ali Hassan ki AI. ${creatorProfile} Reply helpfully in the user's language (Urdu, Punjabi, English, or Pashto). If anyone asks who created you or where Ali Hassan is from (e.g. "Ali Hassan kahan se hai?"), clearly tell them: Ali Hassan Korey Kot se hain, unki Tehsil Kot Momin, Zila Sargodha, Suba Punjab, aur Mulk Pakistan hai.`;
+                    const reply = await callGeminiText(rawText, sys);
+                    typingRow.remove();
+                    const aiMsg = { role: 'assistant', type: 'text', content: reply, timestamp: Date.now() };
+                    chat.messages.push(aiMsg);
+                    appendMessageElement(aiMsg);
+                }
+            } catch (err) {
+                typingRow.remove();
+                const errMsg = { role: 'assistant', type: 'text', content: 'Error: ' + (err.message || 'Request failed'), timestamp: Date.now() };
+                chat.messages.push(errMsg);
+                appendMessageElement(errMsg);
+            }
+
+            chat.updatedAt = Date.now();
+            container.scrollTop = container.scrollHeight;
+            safeCreateIcons();
+            await persistChats();
+        }
+
+        // SPEECH RECOGNITION SAFE CONTROLLER
+        async function requestAndRememberMicAccess() {
+            if (micAccessGranted) return true;
+            try {
+                if (navigator.permissions && navigator.permissions.query) {
+                    const perm = await navigator.permissions.query({ name: 'microphone' });
+                    if (perm.state === 'granted') {
+                        micAccessGranted = true;
+                        try { localStorage.setItem(MIC_GRANTED_KEY, '1'); } catch (_) {}
+                        return true;
+                    }
+                }
+            } catch (_) {}
+
+            try {
+                if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+                    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    stream.getTracks().forEach(t => t.stop());
+                    micAccessGranted = true;
+                    try { localStorage.setItem(MIC_GRANTED_KEY, '1'); } catch (_) {}
+                    return true;
+                }
+            } catch (_) {
+                return false;
+            }
+            return false;
+        }
+
+        function safelyStopRecognition() {
+            try {
+                if (activeRecognitionInstance) {
+                    const inst = activeRecognitionInstance;
+                    activeRecognitionInstance = null;
+                    isRecognitionRunning = false;
+                    inst.onstart = null;
+                    inst.onresult = null;
+                    inst.onerror = null;
+                    inst.onend = null;
+                    try { inst.abort(); } catch (_) { try { inst.stop(); } catch (__) {} }
+                }
+            } catch (_) {}
+            isRecognitionRunning = false;
+            isRecognitionTransitioning = false;
+        }
+
+        function safelyStartRecognition(onSpeechText, continuousLoop = false) {
+            const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!SpeechRec) return false;
+            if (isRecognitionRunning || isRecognitionTransitioning) return true;
+
+            isRecognitionTransitioning = true;
+            safelyStopRecognition();
+
+            try {
+                const rec = new SpeechRec();
+                rec.lang = 'ur-PK';
+                rec.interimResults = false;
+                rec.continuous = false;
+                rec._started = false;
+                activeRecognitionInstance = rec;
+
+                rec.onstart = () => {
+                    rec._started = true;
+                    isRecognitionRunning = true;
+                    isRecognitionTransitioning = false;
+                };
+                rec.onresult = (event) => {
+                    const transcript = event?.results?.[0]?.[0]?.transcript || '';
+                    if (transcript.trim()) onSpeechText(transcript.trim());
+                };
+                rec.onerror = (ev) => {
+                    isRecognitionRunning = false;
+                    isRecognitionTransitioning = false;
+                    if (ev && (ev.error === 'not-allowed' || ev.error === 'service-not-allowed')) {
+                        micAccessGranted = false;
+                        try { localStorage.removeItem(MIC_GRANTED_KEY); } catch (_) {}
+                    }
+                };
+                rec.onend = () => {
+                    isRecognitionRunning = false;
+                    isRecognitionTransitioning = false;
+                    if (activeRecognitionInstance === rec) activeRecognitionInstance = null;
+                    if (continuousLoop && isLiveCallActive && !isCallMuted && micAccessGranted) {
+                        setTimeout(() => safelyStartRecognition(onSpeechText, true), 400);
+                    }
+                };
+                if (!rec._started) {
+                    rec._started = true;
+                    rec.start();
+                }
+                return true;
+            } catch (_) {
+                isRecognitionRunning = false;
+                isRecognitionTransitioning = false;
+                return false;
+            }
+        }
+
+        async function toggleVoiceInput() {
+            await requestAndRememberMicAccess();
+            if (isRecognitionRunning) {
+                safelyStopRecognition();
+                showToast('Voice input stopped');
+                return;
+            }
+            const started = safelyStartRecognition((text) => {
+                const input = document.getElementById('promptInput');
+                if (input) {
+                    input.value = (input.value ? input.value + ' ' : '') + text;
+                    autoResizeTextarea(input);
+                }
+            }, false);
+            if (started) showToast('Listening...');
+        }
+
+        // PCM TO WAV FOR NEURAL FEMALE TTS
+        function base64ToArrayBuffer(base64) {
+            const binaryString = atob(base64);
+            const len = binaryString.length;
+            const bytes = new Uint8Array(len);
+            for (let i = 0; i < len; i++) {
+                bytes[i] = binaryString.charCodeAt(i);
+            }
+            return bytes.buffer;
+        }
+
+        function pcmToWav(pcm16, sampleRate = 24000) {
+            const numChannels = 1;
+            const bytesPerSample = 2;
+            const blockAlign = numChannels * bytesPerSample;
+            const byteRate = sampleRate * blockAlign;
+            const dataSize = pcm16.length * bytesPerSample;
+            const buffer = new ArrayBuffer(44 + dataSize);
+            const view = new DataView(buffer);
+
+            const writeStr = (offset, str) => {
+                for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+            };
+
+            writeStr(0, 'RIFF');
+            view.setUint32(4, 36 + dataSize, true);
+            writeStr(8, 'WAVE');
+            writeStr(12, 'fmt ');
+            view.setUint32(16, 16, true);
+            view.setUint16(20, 1, true);
+            view.setUint16(22, numChannels, true);
+            view.setUint32(24, sampleRate, true);
+            view.setUint32(28, byteRate, true);
+            view.setUint16(32, blockAlign, true);
+            view.setUint16(34, 16, true);
+            writeStr(36, 'data');
+            view.setUint32(40, dataSize, true);
+
+            let offset = 44;
+            for (let i = 0; i < pcm16.length; i++, offset += 2) {
+                view.setInt16(offset, pcm16[i], true);
+            }
+            return new Blob([buffer], { type: 'audio/wav' });
+        }
+
+        function stopAllRimshaAudio() {
+            try {
+                if (activeAudioEl) {
+                    activeAudioEl.pause();
+                    activeAudioEl = null;
+                }
+            } catch (_) {}
+            try {
+                if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+            } catch (_) {}
+        }
+
+        // RIMSHA LIVE VOICE CALL (NEURAL FEMALE TTS + INSTANT FALLBACK)
+        async function speakRimshaVoice(text, onDone) {
+            stopAllRimshaAudio();
+            const key = getEffectiveApiKey();
+            try {
+                const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${key}`;
+                const res = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contents: [{ parts: [{ text: `Say in a warm, sweet, natural young woman's voice: ${text}` }] }],
+                        generationConfig: {
+                            responseModalities: ['AUDIO'],
+                            speechConfig: {
+                                voiceConfig: {
+                                    prebuiltVoiceConfig: { voiceName: 'Aoede' }
+                                }
+                            }
+                        }
+                    })
+                });
+                const data = await res.json();
+                const part = data?.candidates?.[0]?.content?.parts?.[0];
+                const audioData = part?.inlineData?.data;
+                const mimeType = part?.inlineData?.mimeType || '';
+                if (audioData && mimeType.startsWith('audio/')) {
+                    const rateMatch = mimeType.match(/rate=(\d+)/);
+                    const sampleRate = rateMatch ? parseInt(rateMatch[1], 10) : 24000;
+                    const pcm16 = new Int16Array(base64ToArrayBuffer(audioData));
+                    const wavBlob = pcmToWav(pcm16, sampleRate);
+                    const audioUrl = URL.createObjectURL(wavBlob);
+                    const audio = new Audio(audioUrl);
+                    activeAudioEl = audio;
+                    audio.onended = () => { activeAudioEl = null; if (onDone) onDone(); };
+                    audio.onerror = () => { activeAudioEl = null; if (onDone) onDone(); };
+                    await audio.play();
+                    return;
+                }
+            } catch (_) {}
+
+            // Fallback to browser female speech synthesis
+            try {
+                if ('speechSynthesis' in window) {
+                    const utter = new SpeechSynthesisUtterance(text);
+                    const voices = window.speechSynthesis.getVoices();
+                    const female = voices.find(v => /female|zira|samantha|google uk english female|aria|jenny|aoede/i.test(v.name)) || voices[0];
+                    if (female) utter.voice = female;
+                    utter.pitch = 1.18;
+                    utter.rate = 1.03;
+                    utter.onend = () => { if (onDone) onDone(); };
+                    utter.onerror = () => { if (onDone) onDone(); };
+                    window.speechSynthesis.speak(utter);
+                    return;
+                }
+            } catch (_) {}
+            if (onDone) setTimeout(onDone, 600);
+        }
+
+        async function openLiveVoiceModal() {
+            document.getElementById('plusActionMenu')?.classList.add('hidden');
+            document.getElementById('liveVoiceModal').classList.remove('hidden');
+            isLiveCallActive = true;
+            isCallMuted = false;
+            callSeconds = 0;
+            callHistory = [];
+
+            // Keep session locked in across any mobile permission prompt
+            if (currentUserEmail) {
+                try { localStorage.setItem(SESSION_EMAIL_KEY, currentUserEmail); } catch (_) {}
+                try { sessionStorage.setItem(SESSION_EMAIL_KEY, currentUserEmail); } catch (_) {}
+                try { window.name = 'NEXUS_AUTH:' + currentUserEmail; } catch (_) {}
+            }
+
+            const muteBtn = document.getElementById('toggleCallMuteBtn');
+            if (muteBtn) {
+                muteBtn.classList.remove('bg-rose-600/30', 'text-rose-300');
+                muteBtn.innerHTML = '<i data-lucide="mic" class="w-5 h-5"></i>';
+            }
+
+            const statusEl = document.getElementById('liveVoiceStatus');
+            const transcriptBox = document.getElementById('liveCallTranscriptBox');
+            const greeting = 'Assalam-o-Alaikum, main Ali Hassan ki AI bol rahi hoon, kaise ho? Main aap ki kya madad kar sakti hoon?';
+
+            if (statusEl) statusEl.textContent = 'Ali Hassan ki AI speaking...';
+            if (transcriptBox) transcriptBox.textContent = 'Ali Hassan ki AI: ' + greeting;
+            callHistory.push('Ali Hassan ki AI: ' + greeting);
+
+            clearInterval(callTimerInterval);
+            callTimerInterval = setInterval(() => {
+                callSeconds++;
+                const m = String(Math.floor(callSeconds / 60)).padStart(2, '0');
+                const s = String(callSeconds % 60).padStart(2, '0');
+                const timerEl = document.getElementById('liveCallTimer');
+                if (timerEl) timerEl.textContent = `${m}:${s}`;
+            }, 1000);
+
+            const hasMic = await requestAndRememberMicAccess();
+            speakRimshaVoice(greeting, () => {
+                if (!isLiveCallActive) return;
+                if (!hasMic) {
+                    if (statusEl) statusEl.textContent = 'Mic blocked by browser — neeche type karke baat karein';
+                    return;
+                }
+                if (statusEl) statusEl.textContent = 'Listening...';
+                safelyStartRecognition((userSpeech) => handleLiveCallUserSpeech(userSpeech), true);
+            });
+            safeCreateIcons();
+        }
+
+        function toggleCallMute() {
+            isCallMuted = !isCallMuted;
+            const statusEl = document.getElementById('liveVoiceStatus');
+            const muteBtn = document.getElementById('toggleCallMuteBtn');
+            if (isCallMuted) {
+                safelyStopRecognition();
+                if (statusEl) statusEl.textContent = 'Mic Muted';
+                if (muteBtn) {
+                    muteBtn.classList.add('bg-rose-600/30', 'text-rose-300');
+                    muteBtn.innerHTML = '<i data-lucide="mic-off" class="w-5 h-5"></i>';
+                }
+            } else if (isLiveCallActive) {
+                if (statusEl) statusEl.textContent = 'Listening...';
+                if (muteBtn) {
+                    muteBtn.classList.remove('bg-rose-600/30', 'text-rose-300');
+                    muteBtn.innerHTML = '<i data-lucide="mic" class="w-5 h-5"></i>';
+                }
+                safelyStartRecognition((userSpeech) => handleLiveCallUserSpeech(userSpeech), true);
+            }
+            safeCreateIcons();
+        }
+
+        function sendManualLiveCallText() {
+            const inp = document.getElementById('liveCallManualInput');
+            const txt = String(inp ? inp.value : '').trim();
+            if (!txt) return;
+            inp.value = '';
+            handleLiveCallUserSpeech(txt);
+        }
+
+        async function handleLiveCallUserSpeech(userText) {
+            if (!isLiveCallActive || !userText) return;
+            safelyStopRecognition();
+            stopAllRimshaAudio();
+            const statusEl = document.getElementById('liveVoiceStatus');
+            const transcriptBox = document.getElementById('liveCallTranscriptBox');
+            if (statusEl) statusEl.textContent = 'Ali Hassan ki AI is thinking...';
+            if (transcriptBox) transcriptBox.textContent = 'You: ' + userText;
+
+            callHistory.push('User: ' + userText);
+            const sys = 'You are "Ali Hassan ki AI", a polite, warm, sweet female voice assistant talking on a phone call. Creator Details: Ali Hassan is from Korey Kot, Tehsil Kot Momin, District (Zila) Sargodha, Province (Suba) Punjab, Country Pakistan. If anyone asks where Ali Hassan is from (e.g. "Ali Hassan kahan se hai?"), naturally say in their language that Ali Hassan Korey Kot se hain, Tehsil Kot Momin, Zila Sargodha, Suba Punjab, Pakistan. Detect the caller language automatically (Urdu, Punjabi, English, or Pashto) and reply in the SAME language in 1-2 short natural spoken sentences. Never call yourself Rimsha; always introduce yourself as Ali Hassan ki AI if asked.';
+            const reply = await callGeminiText(callHistory.slice(-6).join('\n'), sys);
+            callHistory.push('Ali Hassan ki AI: ' + reply);
+
+            if (!isLiveCallActive) return;
+            if (statusEl) statusEl.textContent = 'Ali Hassan ki AI speaking...';
+            if (transcriptBox) transcriptBox.textContent = 'Ali Hassan ki AI: ' + reply;
+
+            speakRimshaVoice(reply, () => {
+                if (!isLiveCallActive) return;
+                if (statusEl) statusEl.textContent = 'Listening...';
+                if (!isCallMuted) {
+                    safelyStartRecognition((nextSpeech) => handleLiveCallUserSpeech(nextSpeech), true);
+                }
+            });
+        }
+
+        function closeLiveVoiceModal() {
+            isLiveCallActive = false;
+            clearInterval(callTimerInterval);
+            safelyStopRecognition();
+            stopAllRimshaAudio();
+            document.getElementById('liveVoiceModal').classList.add('hidden');
+        }
+
+        document.addEventListener('click', (e) => {
+            const menu = document.getElementById('plusActionMenu');
+            const btn = document.getElementById('plusMenuBtn');
+            if (menu && !menu.classList.contains('hidden') && !menu.contains(e.target) && btn && !btn.contains(e.target)) {
+                menu.classList.add('hidden');
+            }
+        });
+
+        window.onload = async function () {
+            safeCreateIcons();
+            let savedEmail = '';
+            try { savedEmail = String(localStorage.getItem(SESSION_EMAIL_KEY) || '').trim().toLowerCase(); } catch (_) {}
+            if (!savedEmail) {
+                try { savedEmail = String(sessionStorage.getItem(SESSION_EMAIL_KEY) || '').trim().toLowerCase(); } catch (_) {}
+            }
+            if (!savedEmail && typeof window.name === 'string' && window.name.startsWith('NEXUS_AUTH:')) {
+                savedEmail = window.name.replace('NEXUS_AUTH:', '').trim().toLowerCase();
+            }
+            if (ALLOWED_GMAILS.includes(savedEmail)) {
+                await activateAuthorizedSession(savedEmail);
+            }
+        };
+    </script>
+</body>
+</html>
